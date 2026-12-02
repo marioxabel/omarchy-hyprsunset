@@ -29,7 +29,7 @@ omarchy bar move io.github.marioxabel.hyprsunset --section right
 
 **All** sets every display to the same temperature. A single display leaves the others alone. Turning a display off restores its real colors. Turning it back on restores that display’s last slider value. `omarchy toggle nightlight` still sets every display together.
 
-The helper does not overwrite Hyprland config. It replaces a running `hyprsunset` process when it starts, because the compositor can only host one color manager, and it keeps serving `hyprctl hyprsunset`.
+The helper does not overwrite Hyprland config. It replaces `hyprsunset` for this Hyprland session only, because the compositor can only host one color manager, and it keeps serving `hyprctl hyprsunset`. Another session's night light is left running.
 
 The first time the panel runs, it compiles that helper with `gcc` and `wayland-scanner`. Install `base-devel` and `wayland` if that compile fails. No other packages are required.
 

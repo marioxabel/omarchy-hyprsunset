@@ -733,17 +733,87 @@ static int socket_is_ours(void) {
 static int exe_is_hyprsunset(pid_t pid) {
     char linkpath[64];
     char target[512];
+    const char *base;
     ssize_t n;
     snprintf(linkpath, sizeof linkpath, "/proc/%d/exe", (int)pid);
     n = readlink(linkpath, target, sizeof target - 1);
     if (n < 0) return 0;
     target[n] = '\0';
-    return strcmp(target, "/usr/bin/hyprsunset") == 0 || strstr(target, "/hyprsunset") != NULL;
+    base = strrchr(target, '/');
+    base = base ? base + 1 : target;
+    return strcmp(base, "hyprsunset") == 0;
+}
+
+// buf is a NUL-separated environ block. The value must be the whole assignment,
+// so one session's signature cannot match a longer signature from another.
+static int environ_has_assignment(const char *buf, size_t len, const char *key, const char *value) {
+    size_t key_len;
+    size_t value_len;
+    size_t i = 0;
+    if (!buf || !key || !value) return 0;
+    key_len = strlen(key);
+    value_len = strlen(value);
+    if (key_len == 0 || value_len == 0) return 0;
+    while (i < len) {
+        size_t start = i;
+        size_t entry;
+        while (i < len && buf[i] != '\0') i++;
+        entry = i - start;
+        if (entry == key_len + 1 + value_len && memcmp(buf + start, key, key_len) == 0 && buf[start + key_len] == '=' &&
+            memcmp(buf + start + key_len + 1, value, value_len) == 0)
+            return 1;
+        if (i < len) i++;
+    }
+    return 0;
+}
+
+static int process_has_session(pid_t pid, const char *signature) {
+    char path[64];
+    char *buf = NULL;
+    size_t cap = 4096;
+    size_t len = 0;
+    int fd;
+    int found = 0;
+    if (!signature || !signature[0]) return 0;
+    snprintf(path, sizeof path, "/proc/%d/environ", (int)pid);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    buf = malloc(cap);
+    if (!buf) {
+        close(fd);
+        return 0;
+    }
+    for (;;) {
+        ssize_t n;
+        if (len == cap) {
+            size_t next = cap * 2;
+            char *grown;
+            if (next > 262144) break;
+            grown = realloc(buf, next);
+            if (!grown) break;
+            buf = grown;
+            cap = next;
+        }
+        n = read(fd, buf + len, cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    close(fd);
+    found = environ_has_assignment(buf, len, "HYPRLAND_INSTANCE_SIGNATURE", signature);
+    free(buf);
+    return found;
 }
 
 static void kill_foreign_hyprsunset(void) {
     DIR *dir = opendir("/proc");
     struct dirent *entry;
+    const char *signature = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    // No session id means we cannot tell our compositor from another one.
+    if (!signature || !signature[0]) return;
     if (!dir) return;
     while ((entry = readdir(dir))) {
         char commpath[64];
@@ -765,6 +835,7 @@ static void kill_foreign_hyprsunset(void) {
         if (comm[n - 1] == '\n') comm[n - 1] = '\0';
         if (strcmp(comm, "hyprsunset") != 0) continue;
         if (!exe_is_hyprsunset(pid)) continue;
+        if (!process_has_session(pid, signature)) continue;
         kill(pid, SIGTERM);
     }
     closedir(dir);
@@ -891,6 +962,17 @@ static int self_test(void) {
     if (fabs(day[4] - 0.99651013285) > 1e-6 || fabs(ember[4] - 0.53673853105) > 1e-6) return 1;
     if (warm[1] != 0 || warm[2] != 0 || warm[3] != 0) return 1;
     if (!valid_name("eDP-1") || !valid_name("DP-3") || !valid_name("HDMI-A-1")) return 1;
+    {
+        const char same[] = "HOME=/tmp\0HYPRLAND_INSTANCE_SIGNATURE=session-a\0PATH=/bin";
+        const char other[] = "HYPRLAND_INSTANCE_SIGNATURE=session-ab\0";
+        const char prefix[] = "HYPRLAND_INSTANCE_SIGNATURE=session\0";
+        if (!environ_has_assignment(same, sizeof same, "HYPRLAND_INSTANCE_SIGNATURE", "session-a")) return 1;
+        if (environ_has_assignment(same, sizeof same, "HYPRLAND_INSTANCE_SIGNATURE", "session")) return 1;
+        if (environ_has_assignment(same, sizeof same, "HYPRLAND_INSTANCE_SIGNATURE", "session-ab")) return 1;
+        if (environ_has_assignment(other, sizeof other, "HYPRLAND_INSTANCE_SIGNATURE", "session-a")) return 1;
+        if (environ_has_assignment(prefix, sizeof prefix, "HYPRLAND_INSTANCE_SIGNATURE", "session-a")) return 1;
+        if (environ_has_assignment(same, sizeof same, "HYPRLAND_INSTANCE_SIGNATURE", "")) return 1;
+    }
     if (valid_name("-DP-1") || valid_name("eDP 1") || valid_name("bad;name") || valid_name("")) return 1;
     if (!parse_kelvin_arg("4000", 6500, &kelvin) || kelvin != 4000) return 1;
     if (!parse_kelvin_arg("+100", 4000, &kelvin) || kelvin != 4100) return 1;
