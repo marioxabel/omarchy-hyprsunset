@@ -62,7 +62,7 @@ Panel {
     ? strings.t("panel.turnOff", "Turn off")
     : strings.t("panel.turnOn", "Turn on")
   readonly property bool headerHasCursor: cursorActive && focusSection === "header"
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   implicitWidth: button.implicitWidth
@@ -341,13 +341,6 @@ Panel {
     }))
   }
 
-  function pokeIndicator() {
-    var nightlight = bar && bar.shell && bar.shell.firstPartyServiceFor
-      ? bar.shell.firstPartyServiceFor("omarchy.nightlight")
-      : null
-    if (nightlight && typeof nightlight.refresh === "function") nightlight.refresh()
-  }
-
   function focusSections() {
     var list = ["header"]
     if (rows.length > 1) list.push("targets")
@@ -488,10 +481,7 @@ Panel {
     id: applyProc
     onExited: function() {
       root.pump()
-      if (root.queue.length === 0 && !applyProc.running) {
-        root.pokeIndicator()
-        if (!root.adjusting) root.refresh()
-      }
+      if (root.queue.length === 0 && !applyProc.running && !root.adjusting) root.refresh()
     }
   }
 
